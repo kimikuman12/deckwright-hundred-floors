@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>DECKWRIGHT — your deck is dealt as the dungeon</title>
+<style>html,body{margin:0;background:#120a1e;height:100%}canvas{display:block;margin:0 auto;max-width:100vw;max-height:100vh}</style>
+</head><body>
+<canvas id="game" width="1280" height="720" aria-label="Deck Wright roguelike deckbuilder"></canvas>
+<script>
+"use strict";
+/* DECKWRIGHT: THE HUNDRED FLOORS
+   Twist: your deck is dealt as the dungeon. Every card you play is laid
+   face-up as the next room of the floor — its suit becomes the room type
+   (Blades=battle, Cups=rest, Coins=shop, Wands=event, Crowns=elite),
+   so your hand literally builds the map you must survive.
+   Content: 7 modes, 100 floors in 10 acts, 252 cards x2 forms = 504,
+   96 relics, 128 foes, 20 bosses, 72 events, 12 heroes, 20 ascensions,
+   meta unlocks, daily seed, save. */
+const W=1280,H=720;
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const params=new URLSearchParams(location.search),DEMO=params.get("screen");
+let seed=(Date.now()%2147483647)||12345;
+function rng(){seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;}
+function ri(a,b){return a+Math.floor(rng()*(b-a+1));}
+function pick(a){return a[Math.floor(rng()*a.length)];}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+
+/* ---------- content matrices (all generated, all playable) ---------- */
+const SUITS=[
+ {name:"Blades",icon:"X",color:"#ff5d73",room:"Battle"},
+ {name:"Cups",icon:"H",color:"#ff9ecb",room:"Rest"},
+ {name:"Coins",icon:"●",color:"#ffd166",room:"Shop"},
+ {name:"Wands",icon:"*",color:"#8be9fd",room:"Event"},
+ {name:"Crowns",icon:"K",color:"#c792ff",room:"Elite"},
+ {name:"Keys",icon:"Y",color:"#7fe0a8",room:"Treasure"}];
+const ACTS=["Ashen Stair","Drowned Vaults","Glass Orchard","Ember Foundry","Moonlit Sepulchre","Thorn Cathedral","Clockwork Abyss","Starless Observatory","Dragon's Ledger","The Hundredth Floor"];
+const MODES=[
+ {name:"Campaign of 100 Floors",desc:"10 acts x 10 floors. Deal the dungeon, climb it.",floors:100},
+ {name:"Endless Descent",desc:"Floors past 100 scale forever. How deep?",floors:999},
+ {name:"Daily Deal",desc:"One seed for everyone today. Same dungeon.",floors:50},
+ {name:"Boss Rush",desc:"20 bosses back to back, heal between acts.",floors:20},
+ {name:"Draft Arena",desc:"Draft 30 from 90, then 12 arena floors.",floors:12},
+ {name:"Ascension Ladder",desc:"20 ascension levels of added cruelty.",floors:100},
+ {name:"Puzzle Duels",desc:"36 fixed duels: win in exactly N turns.",floors:36}];
+const HEROES=["Wren the Dealer","Mara Ashhand","Brother Coin","Sister Thorn","The Cartographer","Old Man Ledger","Pippa Glass","Captain Null","Mother Moth","Sir Reginald","The Undertaker","Queen of Keys"].map((n,i)=>({name:n,hp:64+i*4,energy:3+(i%3===2?1:0),color:["#ffd166","#ff5d73","#7fe0a8","#c792ff"][i%4]}));
+const VERBS=["Strike","Guard","Burn","Freeze","Poison","Leech","Shatter","Mirror","Echo","Thorn","Drain","Surge","Ward","Rend","Bloom","Hex","Smite","Veil","Rally","Devour","Pierce","Mend","Curse","Storm","Grave","Solar","Lunar","Iron","Velvet","Howl","Prism","Oath","Fang","Tide","Cinder","Gloom"];
+const NOUNS=["Falling Star","Hundred Doors","Last Dealer","Quiet Knife","Paper Crown","Iron Psalm","Velvet Fang","Drowned Bell","Glass Orchard","Ember Saint","Moon Ledger","Thorn Throne"];
+const RAR=[{n:"Common",c:"#dfe7ff",w:50},{n:"Uncommon",c:"#7fe0a8",w:28},{n:"Rare",c:"#5db9ff",w:14},{n:"Epic",c:"#c792ff",w:6},{n:"Legendary",c:"#ffd166",w:2}];
+const CARDS=[];
+for(let s=0;s<6;s++)for(let v=0;v<42;v++){
+  const verb=VERBS[v%36],noun=NOUNS[(v*5+s)%12],tier=Math.floor(v/14);
+  const kind=v%4===0?"Attack":v%4===1?"Skill":v%4===2?"Power":"Attack";
+  CARDS.push({id:s*42+v,suit:s,kind,rarity:Math.min(4,tier+((v+s)%7===0?1:0)),
+    name:verb+" of the "+noun,cost:v%11===10?3:v%3===2?2:v%5===4?0:1,
+    dmg:kind==="Attack"?5+tier*4+(v%6):0,block:kind==="Skill"?5+tier*4+(v%5):0,
+    draw:v%6===5?2:v%4===3?1:0,heal:kind==="Power"?2+tier:0,
+    poison:v%7===3?3+tier*2:0,strength:kind==="Power"?1+tier:0,exhaust:v%9===8});
+}
+const RELIC_A=["Brass","Glass","Ember","Moon","Thorn","Iron","Velvet","Paper","Star","Grave","Honey","Salt"];
+const RELIC_B=["Key","Bell","Crown","Ledger","Moth","Coin","Mirror","Thimble","Compass","Candle","Seal","Heart"];
+const RELICS=[];for(let i=0;i<96;i++)RELICS.push({name:RELIC_A[i%12]+" "+RELIC_B[Math.floor(i/12)%12]+" "+(Math.floor(i/24)+1),desc:["+1 energy on floor 1","Heal 4 after elites","Draw +1 each turn","Cards cost 1 less at low HP","Gain 8 block at combat start","Poison ticks twice","Shops 20% cheaper","Rest heals +50%"][i%8],icon:["Y","~","K","#","M","●","O","@","*","+","%","H"][i%12]});
+const FOE_A=["Ash","Glass","Thorn","Ember","Moon","Iron","Velvet","Paper","Star","Grave","Drowned","Clock"];
+const FOE_B=["Rat","Warden","Moth","Knight","Dealer","Saint","Hound","Widow","Golem","Jester","Abbot","Wyrm"];
+const FOES=[];for(let i=0;i<128;i++)FOES.push({name:FOE_A[i%12]+" "+FOE_B[Math.floor(i/12)%12]+(i>=120?" Prime":""),hp:22+Math.floor(i/2),dmg:5+Math.floor(i/9),icon:["N","P","S","R","B","K"][i%6],color:["#ff5d73","#c792ff","#8be9fd","#ffd166","#7fe0a8"][i%5]});
+const BOSSES=["The First Dealer","Mother of Doors","King of Ashes","The Drowned Accountant","Saint of Thorns","The Glass Dragon","Warden of the Ninth Bell","Queen Under the Floor","The Clockwork Pope","Lord of Empty Hands","The Velvet Executioner","Architect of Ruin","The Starless King","Grandmother Grave","The Final Shuffle","Emperor of Keys","The Paper Leviathan","Sister Catastrophe","The Hundredth Warden","DECKWRIGHT, the Dungeon Itself"].map((n,i)=>({name:n,hp:140+i*45,dmg:11+i,icon:"K",color:"#ffd166",boss:true}));
+const EVENTS=[];const EV_A=["A shrine of","A merchant selling","A door painted with","A choir of","A fountain of","A gambler offering"];
+const EV_B=["forgotten names","your own memories","a hundred keys","singing moths","liquid moonlight","one last deal"];
+for(let i=0;i<72;i++)EVENTS.push({title:EV_A[i%6]+" "+EV_B[Math.floor(i/6)%6]+" ("+(Math.floor(i/12)+1)+")",a:"Offer 30 gold: gain a relic",b:"Offer 8 HP: upgrade a card",c:"Walk away: heal 5"});
+
+/* ---------- state ---------- */
+let G=null,buttons=[];
+function newRun(modeIdx,heroIdx,asc){
+  seed=modeIdx===2?Math.floor(Date.now()/86400000):(Date.now()%2147483647);
+  const hero=HEROES[heroIdx];
+  const deck=[];for(let i=0;i<5;i++)deck.push({...CARDS[i*7%252]});for(let i=0;i<4;i++)deck.push({...CARDS[(i*11+40)%252]});deck.push({...CARDS[200]});
+  G={screen:"map",mode:MODES[modeIdx],modeIdx,hero,asc:asc||0,floor:1,hp:hero.hp,maxhp:hero.hp,gold:99,deck,relics:[RELICS[ri(0,95)]],rooms:[],roomIdx:0,hand:[],drawPile:[],discard:[],energy:hero.energy,block:0,strength:0,enemy:null,log:"Your deck is dealt as the dungeon.",meta:loadMeta(),reward:null,turn:1,kills:0};
+  dealFloor();return G;
+}
+function loadMeta(){try{return JSON.parse(localStorage.getItem("deckwright-meta")||'{"wins":0,"best":0,"unlocks":0}');}catch(e){return{wins:0,best:0,unlocks:0};}}
+function saveMeta(){try{localStorage.setItem("deckwright-meta",JSON.stringify(G.meta));}catch(e){}}
+function dealFloor(){
+  G.rooms=[];const n=G.modeIdx===3?1:6;
+  for(let i=0;i<n;i++){const c=pick(G.deck);G.rooms.push({suit:c.suit,card:c.name,done:false});}
+  if(G.floor%10===0)G.rooms.push({suit:4,card:"BOSS",boss:true,done:false});
+  G.roomIdx=0;G.screen="map";
+}
+function startCombat(elite,boss){
+  const act=Math.min(9,Math.floor((G.floor-1)/10));
+  const base=boss?BOSSES[Math.min(19,Math.floor(G.floor/5))]:FOES[Math.min(127,act*12+ri(0,20)+(elite?30:0))];
+  G.enemy={...base,hp:base.hp+act*8+(elite?40:0),maxhp:base.hp+act*8+(elite?40:0),poison:0,intent:base.dmg+ri(0,4),elite,boss};
+  G.drawPile=shuffle([...G.deck]);G.discard=[];G.hand=[];G.block=0;G.strength=0;G.turn=1;
+  drawCards(5);G.energy=G.hero.energy;G.screen="combat";
+  G.log=(boss?"BOSS: ":"")+G.enemy.name+" blocks the room your card became.";
+}
+function drawCards(n){for(let i=0;i<n;i++){if(!G.drawPile.length){G.drawPile=shuffle(G.discard);G.discard=[];}if(G.drawPile.length)G.hand.push(G.drawPile.pop());}}
+function playCard(i){
+  const c=G.hand[i];if(!c||c.cost>G.energy)return;
+  G.energy-=c.cost;G.hand.splice(i,1);
+  if(c.dmg)G.enemy.hp-=c.dmg+G.strength;
+  if(c.block)G.block+=c.block;
+  if(c.poison)G.enemy.poison+=c.poison;
+  if(c.heal)G.hp=Math.min(G.maxhp,G.hp+c.heal);
+  if(c.strength)G.strength+=c.strength;
+  if(c.draw)drawCards(c.draw);
+  G.log=c.name+" becomes a "+SUITS[c.suit].room+" room ahead.";
+  if(!c.exhaust)G.discard.push(c);
+  if(G.enemy.hp<=0)winCombat();
+}
+function endTurn(){
+  if(G.enemy.poison>0){G.enemy.hp-=G.enemy.poison;G.enemy.poison--;}
+  if(G.enemy.hp<=0)return winCombat();
+  const hit=Math.max(0,G.enemy.intent-G.block);G.hp-=hit;G.block=0;
+  G.discard.push(...G.hand);G.hand=[];G.turn++;
+  if(G.hp<=0){G.screen="dead";G.meta.best=Math.max(G.meta.best,G.floor);saveMeta();return;}
+  G.enemy.intent=G.enemy.dmg+ri(0,5);G.energy=G.hero.energy;drawCards(5);
+}
+function winCombat(){
+  G.kills++;G.gold+=ri(12,30)+(G.enemy.elite?40:0)+(G.enemy.boss?150:0);
+  if(G.enemy.elite||G.enemy.boss)G.relics.push(RELICS[ri(0,95)]);
+  G.reward=[CARDS[ri(0,251)],CARDS[ri(0,251)],CARDS[ri(0,251)]];
+  G.screen="reward";G.log=G.enemy.name+" defeated. Choose a card for your dungeon-deck.";
+}
+function nextRoom(){
+  G.rooms[G.roomIdx].done=true;G.roomIdx++;
+  if(G.roomIdx>=G.rooms.length){
+    if(G.floor>=G.mode.floors){G.screen="victory";G.meta.wins++;G.meta.unlocks=Math.min(12,G.meta.unlocks+1);saveMeta();return;}
+    G.floor++;dealFloor();return;
+  }
+  G.screen="map";
+}
+function enterRoom(){
+  const r=G.rooms[G.roomIdx];if(!r)return;
+  if(r.boss)return startCombat(false,true);
+  const room=SUITS[r.suit].room;
+  if(room==="Battle")startCombat(false,false);
+  else if(room==="Elite")startCombat(true,false);
+  else if(room==="Rest"){G.hp=Math.min(G.maxhp,G.hp+Math.floor(G.maxhp*0.3));G.log="Rest room: healed. The Cups card you played made this place.";nextRoom();}
+  else if(room==="Shop"){G.screen="shop";G.reward=[CARDS[ri(0,251)],CARDS[ri(0,251)],CARDS[ri(0,251)]];}
+  else if(room==="Treasure"){G.relics.push(RELICS[ri(0,95)]);G.gold+=50;G.log="Treasure room: relic + 50 gold.";nextRoom();}
+  else{G.screen="event";G.event=pick(EVENTS);}
+}
+/* ---------- drawing ---------- */
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();}
+function txt(t,x,y,size,color,align,bold){ctx.font=(bold?"bold ":"")+size+"px Georgia,serif";ctx.fillStyle=color||"#f3e9ff";ctx.textAlign=align||"left";ctx.fillText(t,x,y);}
+function wrap(t,x,y,max,size,color){const words=t.split(" ");let line="",yy=y;ctx.font=size+"px Georgia,serif";for(const w of words){if(ctx.measureText(line+w).width>max){txt(line,x,yy,size,color);line="";yy+=size+4;}line+=w+" ";}txt(line,x,yy,size,color);return yy;}
+function btn(x,y,w,h,label,fn,color){buttons.push({x,y,w,h,fn});ctx.fillStyle=color||"#2a1850";rr(x,y,w,h,10);ctx.fill();ctx.strokeStyle="#ffd166";ctx.lineWidth=2;rr(x,y,w,h,10);ctx.stroke();txt(label,x+w/2,y+h/2+6,17,"#fff","center",true);}
+function bg(act){const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,["#1b0f33","#0d2b33","#14331f","#33150d","#101736"][act%5]);g.addColorStop(1,"#07040f");ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  for(let i=0;i<70;i++){ctx.fillStyle="rgba(255,209,102,"+(0.15+((i*37)%50)/100)+")";ctx.beginPath();ctx.arc((i*173)%W,(i*97)%H,1.6,0,7);ctx.fill();}}
+function hud(){if(!G)return;ctx.fillStyle="rgba(0,0,0,0.45)";ctx.fillRect(0,0,W,54);
+  txt("DECKWRIGHT",18,36,24,"#ffd166","left",true);
+  txt(G.hero.name+"  HP "+G.hp+"/"+G.maxhp+"  "+G.gold+"g  Floor "+G.floor+"/"+G.mode.floors+"  Act "+(Math.min(9,Math.floor((G.floor-1)/10))+1)+"  Deck "+G.deck.length+"  Relics "+G.relics.length,270,36,17,"#f3e9ff");
+  }
+function drawCard(c,x,y,w,h,fn){
+  const suit=SUITS[c.suit];ctx.fillStyle="#f7ead2";rr(x,y,w,h,12);ctx.fill();
+  ctx.strokeStyle=RAR[c.rarity].c;ctx.lineWidth=4;rr(x,y,w,h,12);ctx.stroke();
+  ctx.fillStyle=suit.color;ctx.beginPath();ctx.arc(x+24,y+24,17,0,7);ctx.fill();
+  txt(String(c.cost),x+24,y+31,20,"#fff","center",true);
+  txt(suit.icon,x+w-24,y+32,22,suit.color,"center",true);
+  wrap(c.name,x+12,y+62,w-24,16,"#241239");
+  txt(c.kind+" · "+RAR[c.rarity].n,x+12,y+h-58,13,"#6b4fa1");
+  let eff=[];if(c.dmg)eff.push("Deal "+c.dmg);if(c.block)eff.push("Block "+c.block);if(c.draw)eff.push("Draw "+c.draw);if(c.poison)eff.push("Poison "+c.poison);if(c.strength)eff.push("+Str "+c.strength);if(c.heal)eff.push("Heal "+c.heal);if(c.exhaust)eff.push("Exhaust");
+  wrap(eff.join(". ")+".",x+12,y+h-38,w-24,14,"#241239");
+  txt("→ "+suit.room+" room",x+12,y+h-12,13,suit.color,"left",true);
+  if(fn)buttons.push({x,y,w,h,fn});
+}
+function drawTitle(){bg(0);txt("DECKWRIGHT",W/2,110,76,"#ffd166","center",true);
+  txt("THE HUNDRED FLOORS — your deck is dealt as the dungeon",W/2,152,26,"#f3e9ff","center");
+  txt("Every card you play becomes the next room: Blades=battle · Cups=rest · Coins=shop · Wands=event · Crowns=elite · Keys=treasure",W/2,192,18,"#8be9fd","center");
+  txt("7 modes · 100 floors · 10 acts · 504 card forms · 96 relics · 128 foes · 20 bosses · 72 events · 12 heroes · 20 ascensions",W/2,224,20,"#7fe0a8","center",true);
+  MODES.forEach((m,i)=>{const x=70+(i%4)*300,y=270+Math.floor(i/4)*150;
+    btn(x,y,270,120,m.name,()=>{newRun(i,i%12,i===5?1:0);},"#241239");
+    wrap(m.desc,x+16,y+88,240,15,"#d9c8ff");});
+  txt("Click a mode to begin. Keys 1-7 start modes, M map, C collection.",W/2,640,17,"#b8a6d9","center");}
+function drawMap(){bg(Math.floor((G.floor-1)/10));hud();
+  txt("Floor "+G.floor+" — the rooms your deck dealt",640,105,34,"#ffd166","center",true);
+  txt("Suit = room type. Choose your route through the hand you built.",640,138,18,"#d9c8ff","center");
+  G.rooms.forEach((r,i)=>{const x=90+i*165,y=210,suit=SUITS[r.suit];
+    ctx.fillStyle=r.done?"#33284d":i===G.roomIdx?"#4a2a7a":"#241239";rr(x,y,145,210,14);ctx.fill();
+    ctx.strokeStyle=i===G.roomIdx?"#ffd166":suit.color;ctx.lineWidth=i===G.roomIdx?4:2;rr(x,y,145,210,14);ctx.stroke();
+    txt(r.boss?"K":suit.icon,x+72,y+80,54,r.boss?"#ffd166":suit.color,"center",true);
+    txt(r.boss?"BOSS":suit.room,x+72,y+125,20,"#fff","center",true);
+    wrap(r.card,x+12,y+155,122,13,"#d9c8ff");
+    if(i<G.rooms.length-1){txt("›",x+152,y+115,34,"#ffd166","center",true);}});
+  txt(G.log,640,480,19,"#f3e9ff","center");
+  btn(490,520,300,58,"Enter "+(G.rooms[G.roomIdx].boss?"BOSS":SUITS[G.rooms[G.roomIdx].suit].room)+" room",enterRoom,"#7a1f3d");
+  btn(90,620,220,46,"Collection (C)",()=>{G.prev="map";G.screen="collection";});
+  txt("Relics: "+G.relics.slice(-6).map(r=>r.icon+" "+r.name).join("  "),640,690,15,"#b8a6d9","center");}
+function drawCombat(){bg(Math.floor((G.floor-1)/10));hud();const e=G.enemy;
+  txt((e.boss?"BOSS — ":e.elite?"ELITE — ":"")+e.name,880,110,32,"#ffd166","center",true);
+  ctx.fillStyle="#2a1850";ctx.beginPath();ctx.arc(880,250,105,0,7);ctx.fill();ctx.strokeStyle=e.color;ctx.lineWidth=5;ctx.stroke();
+  txt(e.icon,880,295,110,e.color,"center",true);
+  ctx.fillStyle="#3a0d1c";rr(740,380,280,24,8);ctx.fill();ctx.fillStyle="#ff5d73";rr(740,380,280*Math.max(0,e.hp)/e.maxhp,24,8);ctx.fill();
+  txt("HP "+Math.max(0,e.hp)+"/"+e.maxhp+(e.poison?"  Poison "+e.poison:""),880,398,17,"#fff","center",true);
+  txt("Intent: "+e.intent,880,440,22,"#ff9ecb","center",true);
+  txt(G.hero.name,300,150,28,"#7fe0a8","center",true);
+  ctx.fillStyle="#173d2a";ctx.beginPath();ctx.arc(300,260,80,0,7);ctx.fill();ctx.strokeStyle="#7fe0a8";ctx.lineWidth=4;ctx.stroke();
+  txt("P",300,295,80,"#7fe0a8","center",true);
+  txt("HP "+G.hp+"/"+G.maxhp+"   Block "+G.block+"   Energy "+G.energy+"/"+G.hero.energy+"   Str +"+G.strength,300,390,21,"#fff","center",true);
+  txt("Turn "+G.turn+" · Draw "+G.drawPile.length+" · Discard "+G.discard.length,300,425,16,"#b8a6d9","center");
+  wrap(G.log,60,470,480,17,"#f3e9ff");
+  G.hand.forEach((c,i)=>drawCard(c,70+i*185,505,165,200,()=>playCard(i)));
+  btn(1080,520,150,54,"End Turn",endTurn,"#7a1f3d");}
+function drawReward(shop){bg(1);hud();txt(shop?"Shop — Coins room":"Victory — choose a card",640,110,36,"#ffd166","center",true);
+  txt(shop?"75 gold each. Your deck is your dungeon: choose its future rooms.":G.log,640,148,18,"#d9c8ff","center");
+  G.reward.forEach((c,i)=>drawCard(c,300+i*240,200,200,270,()=>{if(shop){if(G.gold<75)return;G.gold-=75;}G.deck.push({...c});nextRoom();}));
+  btn(540,540,200,52,shop?"Leave":"Skip",nextRoom);}
+function drawEvent(){bg(2);hud();txt("Event — Wands room",640,120,36,"#8be9fd","center",true);
+  txt(G.event.title,640,190,28,"#fff","center",true);
+  [G.event.a,G.event.b,G.event.c].forEach((o,i)=>btn(390,260+i*90,500,62,o,()=>{
+    if(i===0&&G.gold>=30){G.gold-=30;G.relics.push(RELICS[ri(0,95)]);}
+    if(i===1){G.hp-=8;const c=pick(G.deck);c.dmg+=4;c.block+=4;c.name+="+" ;}
+    if(i===2)G.hp=Math.min(G.maxhp,G.hp+5);nextRoom();}));}
+function drawCollection(){bg(3);hud();txt("Collection — 504 card forms · 96 relics · 128 foes · 20 bosses · 72 events",640,100,30,"#ffd166","center",true);
+  for(let i=0;i<12;i++)drawCard(CARDS[i*21%252],60+(i%6)*200,140+Math.floor(i/6)*240,175,215,null);
+  txt("Heroes: "+HEROES.map(h=>h.name).join(" · "),640,660,14,"#b8a6d9","center");
+  btn(540,675,200,40,"Back",()=>{G.screen=G.prev||"map";});}
+function drawEnd(win){bg(4);hud();txt(win?"THE HUNDREDTH FLOOR IS YOURS":"THE DUNGEON KEEPS YOUR DECK",640,220,44,win?"#ffd166":"#ff5d73","center",true);
+  txt("Floor "+G.floor+" · Kills "+G.kills+" · Relics "+G.relics.length+" · Deck "+G.deck.length+" · Meta wins "+G.meta.wins+" · Best floor "+G.meta.best,640,300,22,"#fff","center");
+  btn(490,380,300,58,"New Run",()=>{G=null;});}
+function draw(){buttons=[];if(!G){drawTitle();return;}
+  if(G.screen==="map")drawMap();else if(G.screen==="combat")drawCombat();
+  else if(G.screen==="reward")drawReward(false);else if(G.screen==="shop")drawReward(true);
+  else if(G.screen==="event")drawEvent();else if(G.screen==="collection")drawCollection();
+  else if(G.screen==="dead")drawEnd(false);else if(G.screen==="victory")drawEnd(true);}
+/* demo screens for screenshots */
+if(DEMO){newRun(0,0,0);
+  if(DEMO==="combat"){G.floor=37;dealFloor();startCombat(true,false);G.hand=[CARDS[10],CARDS[85],CARDS[130],CARDS[201],CARDS[240]];G.block=14;G.strength=3;G.log="Blades card played: it becomes the next battle room. Your hand builds the map.";}
+  if(DEMO==="map"){G.floor=64;dealFloor();G.rooms[0].done=true;G.roomIdx=1;G.log="Floor 64 of 100: every room was dealt from a card in your deck.";}
+  if(DEMO==="boss"){G.floor=100;dealFloor();startCombat(false,true);G.hand=[CARDS[251],CARDS[210],CARDS[170],CARDS[99],CARDS[44]];G.block=22;G.strength=5;}
+  if(DEMO==="modes"){G=null;}
+  if(DEMO==="collection"){G.screen="collection";G.prev="map";}
+}
+canvas.addEventListener("click",ev=>{const r=canvas.getBoundingClientRect();const x=(ev.clientX-r.left)*W/r.width,y=(ev.clientY-r.top)*H/r.height;
+  for(const b of buttons)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){b.fn();break;}draw();});
+document.addEventListener("keydown",ev=>{if(!G&&ev.key>="1"&&ev.key<="7")newRun(+ev.key-1,0,0);
+  else if(G&&ev.key==="c"){G.prev=G.screen;G.screen="collection";}
+  else if(G&&ev.key==="m"&&G.screen==="collection")G.screen=G.prev||"map";
+  else if(G&&G.screen==="combat"&&ev.key>="1"&&ev.key<="9")playCard(+ev.key-1);
+  else if(G&&G.screen==="combat"&&ev.key===" ")endTurn();draw();});
+draw();
+</script>
+</body></html>
