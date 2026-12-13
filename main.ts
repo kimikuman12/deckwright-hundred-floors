@@ -22,6 +22,16 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 // DECKWRIGHT entrypoint: hands in the deck-as-dungeon roguelike deckbuilder
 // (7 modes, 100 floors, 504 card forms, 96 relics, 128 foes, 20 bosses, 72 events).
 console.log('DECKWRIGHT — your deck is dealt as the dungeon');
+const deckwrightModes = ['Campaign 100 Floors', 'Endless', 'Daily Deal', 'Boss Rush', 'Draft Arena', 'Ascension Ladder', 'Puzzle Duels'];
+const deckwrightSuits = { Blades: 'battle', Cups: 'rest', Coins: 'shop', Wands: 'event', Crowns: 'elite', Keys: 'treasure' };
+const deckwrightBreadth = { floors: 100, acts: 10, cardForms: 504, relics: 96, foes: 128, bosses: 20, events: 72, heroes: 12 };
+function deckwrightBanner(): string {
+  const modeLine = deckwrightModes.join(' | ');
+  const suitLine = Object.entries(deckwrightSuits).map(([suit, room]) => `${suit}=${room}`).join(' ');
+  const breadthLine = Object.entries(deckwrightBreadth).map(([k, v]) => `${v} ${k}`).join(', ');
+  return `DECKWRIGHT modes: ${modeLine}\nSuits deal rooms: ${suitLine}\nBreadth: ${breadthLine}`;
+}
+console.log(deckwrightBanner());
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
